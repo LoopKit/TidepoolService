@@ -64,21 +64,38 @@ extension StoredWorkout {
         return TOrigin(id: uuid.uuidString, name: "com.apple.HealthKit", type: .service, payload: TDictionary(payload))
     }
 
+    // Tidepool rejects a payload over 4 KB of JSON, and with it the whole upload; the margin covers encoder differences.
+    static let payloadSizeLimit = 3800
+
+    private static let pauseEventTypes: Set<HKWorkoutEventType> = [.pause, .resume, .motionPaused, .motionResumed, .pauseOrResumeRequest]
+
     private var datumPayload: TDictionary {
-        var payload: [String: Any] = metadata.mapValues { value -> Any in
+        var core: [String: Any] = ["HKWorkoutActivityType": Int(activityType.rawValue)]
+        if let averageHeartRate {
+            var heartRate: [String: Any] = ["units": "bpm", "average": averageHeartRate]
+            heartRate["minimum"] = minimumHeartRate
+            heartRate["maximum"] = maximumHeartRate
+            core["heartRate"] = heartRate
+        }
+        let withMetadata = core.merging(metadata.mapValues { value -> Any in
             switch value {
             case .string(let string): return string
             case .number(let number): return number
             case .bool(let bool): return bool
             }
-        }
-        payload["HKWorkoutActivityType"] = Int(activityType.rawValue)
-        if let averageHeartRate {
-            var heartRate: [String: Any] = ["units": "bpm", "average": averageHeartRate]
-            heartRate["minimum"] = minimumHeartRate
-            heartRate["maximum"] = maximumHeartRate
-            payload["heartRate"] = heartRate
-        }
+        }) { current, _ in current }
+        let pauseEvents = events.filter { Self.pauseEventTypes.contains($0.type) }
+        let candidates = [
+            payload(withMetadata, events: events, activities: activities),
+            payload(withMetadata, events: pauseEvents, activities: activities),
+            payload(withMetadata, events: pauseEvents, activities: []),
+            withMetadata,
+        ]
+        return TDictionary(candidates.first(where: Self.fitsPayloadSizeLimit) ?? core)
+    }
+
+    private func payload(_ base: [String: Any], events: [Event], activities: [Activity]) -> [String: Any] {
+        var payload = base
         if !events.isEmpty {
             payload["workoutEvents"] = events.map {
                 ["type": $0.type.rawValue, "time": $0.startDate.timeString, "duration": $0.duration] as [String: Any]
@@ -91,7 +108,14 @@ extension StoredWorkout {
                 return activity
             }
         }
-        return TDictionary(payload)
+        return payload
+    }
+
+    private static func fitsPayloadSizeLimit(_ payload: [String: Any]) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else {
+            return false
+        }
+        return data.count <= payloadSizeLimit
     }
 
     private var tidepoolActivityType: TPhysicalActivityDatum.ActivityType? {

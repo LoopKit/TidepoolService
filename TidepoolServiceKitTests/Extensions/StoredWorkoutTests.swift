@@ -110,6 +110,32 @@ class StoredWorkoutDatumTests: XCTestCase {
         XCTAssertEqual(datum.name, "Other")
     }
 
+    func testManyEventsKeepPausesWithinPayloadLimit() throws {
+        let start = Date()
+        let segments = (0..<120).map { StoredWorkout.Event(type: .segment, startDate: start.addingTimeInterval(.minutes(Double($0))), duration: .minutes(1)) }
+        let pauses = [
+            StoredWorkout.Event(type: .pause, startDate: start.addingTimeInterval(.minutes(30)), duration: 0),
+            StoredWorkout.Event(type: .resume, startDate: start.addingTimeInterval(.minutes(32)), duration: 0),
+        ]
+        let workout = StoredWorkout(uuid: UUID(), startDate: start, endDate: start.addingTimeInterval(.hours(2)), duration: .hours(2), activityType: .running, averageHeartRate: 150, source: StoredWorkout.Source(bundleIdentifier: "b", name: "n", operatingSystemVersion: "1.0.0"), events: segments + pauses, metadata: [HKMetadataKeyTimeZone: .string("America/Chicago")])
+        let payload = try XCTUnwrap(workout.datum(for: "user").payload)
+
+        XCTAssertLessThanOrEqual(try JSONEncoder.tidepool.encode(payload).count, 4096)
+        XCTAssertEqual((payload["workoutEvents"] as? [[String: Any]])?.compactMap { $0["type"] as? Int }, [HKWorkoutEventType.pause.rawValue, HKWorkoutEventType.resume.rawValue])
+        XCTAssertEqual(payload["HKTimeZone"] as? String, "America/Chicago")
+        XCTAssertNotNil(payload["heartRate"])
+    }
+
+    func testOversizedMetadataFallsBackToCorePayload() throws {
+        let start = Date()
+        let workout = StoredWorkout(uuid: UUID(), startDate: start, endDate: start, duration: 0, activityType: .cycling, averageHeartRate: 140, source: StoredWorkout.Source(bundleIdentifier: "b", name: "n", operatingSystemVersion: "1.0.0"), metadata: ["ThirdPartyNotes": .string(String(repeating: "x", count: 5000))])
+        let payload = try XCTUnwrap(workout.datum(for: "user").payload)
+
+        XCTAssertNil(payload["ThirdPartyNotes"])
+        XCTAssertEqual(payload["HKWorkoutActivityType"] as? Int, Int(HKWorkoutActivityType.cycling.rawValue))
+        XCTAssertNotNil(payload["heartRate"])
+    }
+
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder.tidepool
         encoder.outputFormatting.insert(.prettyPrinted)
