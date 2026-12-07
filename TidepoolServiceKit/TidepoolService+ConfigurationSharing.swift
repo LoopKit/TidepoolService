@@ -14,8 +14,8 @@ import Foundation
 import LoopKit
 import TidepoolKit
 
-extension TidepoolService: DeviceConfigurationSharing {
-    public func exportConfiguration() -> SharedDeviceConfiguration {
+extension TidepoolService: PluginConfigurationSharing {
+    public func exportConfiguration() -> SharedPluginConfiguration {
         var state: [String: Any] = [:]
         if let session {
             let shared = TSession(environment: session.environment, accessToken: session.accessToken,
@@ -29,10 +29,10 @@ extension TidepoolService: DeviceConfigurationSharing {
         if case .fetched(let dataSetId) = dataSetIdCacheStatus {
             state["dataSetId"] = dataSetId
         }
-        return SharedDeviceConfiguration(managerIdentifier: pluginIdentifier, asOf: Date(), state: state)
+        return SharedPluginConfiguration(managerIdentifier: pluginIdentifier, asOf: Date(), state: state)
     }
 
-    public convenience init?(adopting configuration: SharedDeviceConfiguration, localState: [String: Any]?) {
+    public convenience init?(adopting configuration: SharedPluginConfiguration, localState: [String: Any]?) {
         guard configuration.managerIdentifier == Self.serviceIdentifier,
               let data = configuration.state["session"] as? Data,
               let session = try? JSONDecoder().decode(TSession.self, from: data),
