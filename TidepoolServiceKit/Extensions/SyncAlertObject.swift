@@ -55,7 +55,10 @@ extension SyncAlertObject: IdentifiableDatum {
 
     private var datumTrigger: TAlertDatum.Trigger { trigger.datum }
 
-    private var datumTriggerDelay: TimeInterval? { trigger.datumDelay }
+    // Tidepool rejects a triggerDelay over a day, and with it the whole upload
+    private static let maximumTriggerDelay: TimeInterval = .days(1)
+
+    private var datumTriggerDelay: TimeInterval? { trigger.datumDelay.map { min($0, Self.maximumTriggerDelay) } }
 
     private var datumSound: TAlertDatum.Sound? { sound?.datum }
 
@@ -71,6 +74,9 @@ extension SyncAlertObject: IdentifiableDatum {
         var dictionary = TDictionary()
         dictionary["syncIdentifier"] = syncIdentifier.uuidString
         dictionary["metadata"] = metadata?.datum
+        if let delay = trigger.datumDelay, delay > Self.maximumTriggerDelay {
+            dictionary["triggerDelay"] = delay
+        }
         return dictionary
     }
 }

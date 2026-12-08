@@ -62,6 +62,25 @@ class SyncAlertObjectTests: XCTestCase {
         )
     }
 
+    func testDatumWithADelayOverADayKeepsItInThePayload() {
+        let object = SyncAlertObject(identifier: Alert.Identifier(managerIdentifier: "G7CGMManager",
+                                                                  alertIdentifier: "sensorExpiringSoon"),
+                                     trigger: .delayed(interval: 773945),
+                                     interruptionLevel: .active,
+                                     foregroundContent: nil,
+                                     backgroundContent: nil,
+                                     sound: nil,
+                                     metadata: nil,
+                                     issuedDate: Self.dateFormatter.date(from: "2020-01-02T03:01:23Z")!,
+                                     acknowledgedDate: nil,
+                                     retractedDate: nil,
+                                     syncIdentifier: UUID(uuidString: "2A67A303-1234-4CB8-8263-79498265368E")!)
+        let datum = object.datum(for: "2B03D96C-6F5D-4140-99CD-80C3E64D6011", hostIdentifier: "Loop", hostVersion: "1.2.3")
+        let json = try! JSONSerialization.jsonObject(with: try! Self.encoder.encode(datum)) as! [String: Any]
+        XCTAssertEqual(json["triggerDelay"] as? Double, 86400)
+        XCTAssertEqual((json["payload"] as? [String: Any])?["triggerDelay"] as? Double, 773945)
+    }
+
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder.tidepool
         encoder.outputFormatting.insert(.prettyPrinted)
