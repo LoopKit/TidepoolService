@@ -32,6 +32,11 @@ import TidepoolKit
  - cgmDevice                        HKDevice?                               TCGMSettingsDatum[.firmwareVersion, .hardwareVersion, .manufacturers, .model, .serialNumber, .softwareVersion]
  - bloodGlucoseUnit                 HKUnit?                                 TPumpSettingsDatum.display.bloodGlucose.units
  - syncIdentifier                   UUID                                    .id, .origin, .payload["syncIdentifier"]
+
+ Not part of StoredSettings:
+ - algorithmSettings                [String: Any]?                          TControllerSettingsDatum.payload["algorithmSettings"]
+   Settings of the dosing algorithm that have no StoredSettings field (for example oref preferences), passed to
+   TidepoolService.uploadSettingsData(_:algorithmSettings:) keyed by syncIdentifier.
  
  Notes:
  - Assumes same time zone for basalRateSchedule, glucoseTargetRangeSchedule, carbRatioSchedule, insulinSensitivitySchedule.
@@ -44,7 +49,10 @@ import TidepoolKit
  */
 
 extension StoredSettings: IdentifiableDatum {
-    func datumControllerSettings(for userId: String, hostIdentifier: String, hostVersion: String) -> TControllerSettingsDatum {
+    /// Key of the dosing algorithm's own settings in the controllerSettings datum payload.
+    public static let algorithmSettingsPayloadKey = "algorithmSettings"
+
+    func datumControllerSettings(for userId: String, hostIdentifier: String, hostVersion: String, algorithmSettings: TDictionary? = nil) -> TControllerSettingsDatum {
         let datum = TControllerSettingsDatum(time: datumTime,
                                              device: datumControllerDevice,
                                              notifications: datumControllerNotifications)
@@ -52,7 +60,7 @@ extension StoredSettings: IdentifiableDatum {
         return datum.adornWith(id: datumId(for: userId, type: TControllerSettingsDatum.self),
                                timeZone: datumTimeZone,
                                timeZoneOffset: datumTimeZoneOffset,
-                               payload: datumPayload,
+                               payload: datumControllerPayload(algorithmSettings: algorithmSettings),
                                origin: origin)
     }
 
@@ -284,6 +292,14 @@ extension StoredSettings: IdentifiableDatum {
     private var datumPayload: TDictionary {
         var dictionary = TDictionary()
         dictionary["syncIdentifier"] = syncIdentifier.uuidString
+        return dictionary
+    }
+
+    private func datumControllerPayload(algorithmSettings: TDictionary?) -> TDictionary {
+        var dictionary = datumPayload
+        if let algorithmSettings = algorithmSettings, !algorithmSettings.isEmpty {
+            dictionary[Self.algorithmSettingsPayloadKey] = algorithmSettings.dictionary
+        }
         return dictionary
     }
     

@@ -464,11 +464,19 @@ extension TidepoolService: RemoteDataService {
     public var settingsDataLimit: Int? { return 400 }  // Each can be up to 2.5K bytes of serialized JSON, target ~1M or less
 
     public func uploadSettingsData(_ stored: [StoredSettings]) async throws {
+        try await uploadSettingsData(stored, algorithmSettings: [:])
+    }
+
+    /// Uploads settings together with the dosing algorithm's own settings, which have no StoredSettings field
+    /// (for example oref preferences). Each value is keyed by the syncIdentifier of the StoredSettings it belongs
+    /// to, must be JSON-serializable, and goes in the controllerSettings datum payload under "algorithmSettings".
+    /// A change in it alone is enough to upload a new controllerSettings datum.
+    public func uploadSettingsData(_ stored: [StoredSettings], algorithmSettings: [UUID: [String: Any]]) async throws {
         guard let userId = userId, let hostIdentifier = hostIdentifier, let hostVersion = hostVersion else {
             throw TidepoolServiceError.configuration
         }
 
-        let (created, updated, lastControllerSettingsDatum, lastCGMSettingsDatum, lastPumpSettingsDatum) = calculateSettingsData(stored, for: userId, hostIdentifier: hostIdentifier, hostVersion: hostVersion)
+        let (created, updated, lastControllerSettingsDatum, lastCGMSettingsDatum, lastPumpSettingsDatum) = calculateSettingsData(stored, for: userId, hostIdentifier: hostIdentifier, hostVersion: hostVersion, algorithmSettings: algorithmSettings)
 
         let _ = try await createData(created)
         let _ = try await updateData(updated)
@@ -478,7 +486,7 @@ extension TidepoolService: RemoteDataService {
         self.completeUpdate()
     }
 
-    func calculateSettingsData(_ stored: [StoredSettings], for userId: String, hostIdentifier: String, hostVersion: String) -> ([TDatum], [TDatum], TControllerSettingsDatum?, TCGMSettingsDatum?, TPumpSettingsDatum?) {
+    func calculateSettingsData(_ stored: [StoredSettings], for userId: String, hostIdentifier: String, hostVersion: String, algorithmSettings: [UUID: [String: Any]] = [:]) -> ([TDatum], [TDatum], TControllerSettingsDatum?, TCGMSettingsDatum?, TPumpSettingsDatum?) {
         var created: [TDatum] = []
         let updated: [TDatum] = []
         var lastControllerSettingsDatum = lastControllerSettingsDatum
@@ -489,7 +497,8 @@ extension TidepoolService: RemoteDataService {
 
             // Calculate the data
 
-            let controllerSettingsDatum = $0.datumControllerSettings(for: userId, hostIdentifier: hostIdentifier, hostVersion: hostVersion)
+            let controllerAlgorithmSettings = algorithmSettings[$0.syncIdentifier].flatMap { TDictionary($0).normalizedForComparison }
+            let controllerSettingsDatum = $0.datumControllerSettings(for: userId, hostIdentifier: hostIdentifier, hostVersion: hostVersion, algorithmSettings: controllerAlgorithmSettings)
             let controllerSettingsDatumIsEffectivelyEquivalent = TControllerSettingsDatum.areEffectivelyEquivalent(old: lastControllerSettingsDatum, new: controllerSettingsDatum)
 
             let cgmSettingsDatum = $0.datumCGMSettings(for: userId, hostIdentifier: hostIdentifier, hostVersion: hostVersion)
@@ -649,15 +658,32 @@ fileprivate extension EffectivelyEquivalent {
 
 extension TControllerSettingsDatum: EffectivelyEquivalent {
 
-    // All TDatum properties can be ignored for this datum type
+    // All TDatum properties can be ignored for this datum type, except the algorithm settings in the payload
     func isEffectivelyEquivalent(to other: TControllerSettingsDatum) -> Bool {
         return self.device == other.device &&
-            self.notifications == other.notifications
+            self.notifications == other.notifications &&
+            self.algorithmSettings == other.algorithmSettings
     }
 
     var isEffectivelyEmpty: Bool {
         return device == nil &&
-            notifications == nil
+            notifications == nil &&
+            algorithmSettings == nil
+    }
+
+    var algorithmSettings: TDictionary? {
+        return (payload?[StoredSettings.algorithmSettingsPayloadKey] as? [String: Any]).map { TDictionary($0) }
+    }
+}
+
+fileprivate extension TDictionary {
+    /// The dictionary as it reads back after a JSON round trip, so a freshly built value compares equal to one
+    /// restored from the persisted last datum (numbers decode as one type there).
+    var normalizedForComparison: TDictionary? {
+        guard let data = try? JSONEncoder.tidepool.encode(self) else {
+            return nil
+        }
+        return try? JSONDecoder.tidepool.decode(TDictionary.self, from: data)
     }
 }
 
