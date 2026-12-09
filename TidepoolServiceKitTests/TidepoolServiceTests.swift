@@ -72,6 +72,35 @@ class TidepoolServiceTests: XCTestCase {
         XCTAssertEqual(lastPumpSettings!.id, created[2].id)
     }
     
+    func testCalculateSettingsDataAlgorithmSettings() {
+        let device = StoredSettings.ControllerDevice(name: "Controller #1")
+        let settings = [StoredSettings(controllerDevice: device, cgmDevice: HKDevice(name: "CGM #1"), pumpDevice: HKDevice(name: "Pump #1")),
+                        StoredSettings(controllerDevice: device, cgmDevice: HKDevice(name: "CGM #1"), pumpDevice: HKDevice(name: "Pump #1")),
+                        StoredSettings(controllerDevice: device, cgmDevice: HKDevice(name: "CGM #1"), pumpDevice: HKDevice(name: "Pump #1"))]
+        let algorithmSettings: [UUID: [String: Any]] = [
+            settings[0].syncIdentifier: ["algorithm": "oref", "preferences": ["adjustmentFactor": 0.8, "enableSMB_always": true]],
+            settings[1].syncIdentifier: ["algorithm": "oref", "preferences": ["adjustmentFactor": 0.8, "enableSMB_always": true]],
+            settings[2].syncIdentifier: ["algorithm": "oref", "preferences": ["adjustmentFactor": 1.1, "enableSMB_always": true]]
+        ]
+        let (created, updated, lastControllerSettings, _, _) = tidepoolService.calculateSettingsData(settings, for: userID, hostIdentifier: "Trio", hostVersion: "1.2.3", algorithmSettings: algorithmSettings)
+
+        // The unchanged second entry uploads nothing; the third changes only the algorithm settings and uploads a new controllerSettings datum
+        XCTAssertEqual(created.count, 4)
+        let first = created[0] as! TControllerSettingsDatum
+        let changed = created[3] as! TControllerSettingsDatum
+        XCTAssertEqual((first.algorithmSettingsForTest?["preferences"] as? [String: Any])?["adjustmentFactor"] as? Double, 0.8)
+        XCTAssertEqual((changed.algorithmSettingsForTest?["preferences"] as? [String: Any])?["adjustmentFactor"] as? Double, 1.1)
+        XCTAssertEqual(changed.payload?["syncIdentifier"] as? String, settings[2].syncIdentifier.uuidString)
+        XCTAssertTrue(updated.isEmpty)
+        XCTAssertEqual(lastControllerSettings!.id, changed.id)
+    }
+
+    func testCalculateSettingsDataWithoutAlgorithmSettingsHasNoPayloadKey() {
+        let settings = [StoredSettings(controllerDevice: StoredSettings.ControllerDevice(name: "Controller #1"))]
+        let (created, _, _, _, _) = tidepoolService.calculateSettingsData(settings, for: userID, hostIdentifier: "Loop", hostVersion: "1.2.3")
+        XCTAssertNil((created[0] as! TControllerSettingsDatum).payload?[StoredSettings.algorithmSettingsPayloadKey])
+    }
+
     func testCalculateSettingsDataUpdateControllerSettings() {
         let settings = [StoredSettings(controllerDevice: StoredSettings.ControllerDevice(name: "Controller #1"),
                                        cgmDevice: HKDevice(name: "CGM #1"),
@@ -310,3 +339,6 @@ fileprivate extension HKDevice {
     }
 }
 
+fileprivate extension TControllerSettingsDatum {
+    var algorithmSettingsForTest: [String: Any]? { payload?[StoredSettings.algorithmSettingsPayloadKey] as? [String: Any] }
+}
